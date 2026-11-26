@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IT Support Helpdesk</title>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: #f3f5f9;
+      color: #182230;
+      font: 15px/1.6 system-ui, sans-serif;
+    }
+
+    .app {
+      max-width: 960px;
+      margin: 28px auto;
+      padding: 0 18px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 18px;
+      margin-bottom: 16px;
+    }
+
+    h1 { margin: 0; font-size: 26px; }
+
+    .subtitle, .hint {
+      color: #586579;
+      font-size: 13px;
+    }
+
+    button {
+      background: #214ad5;
+      color: white;
+      border: 0;
+      border-radius: 9px;
+      padding: 11px 17px;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    button.secondary {
+      background: white;
+      color: #214ad5;
+      border: 1px solid #cdd5e5;
+    }
+
+    button:disabled {
+      cursor: wait;
+      opacity: .55;
+    }
+
+    .notice {
+      padding: 12px 16px;
+      background: #e9efff;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      font-size: 13px;
+    }
+
+    #chat {
+      min-height: 350px;
+      max-height: 60vh;
+      overflow-y: auto;
+      padding: 20px;
+      background: white;
+      border: 1px solid #dfe4ed;
+      border-radius: 14px;
+    }
+
+    .empty {
+      color: #667085;
+      text-align: center;
+      padding: 65px 15px;
+    }
+
+    .message {
+      margin-bottom: 20px;
+      padding: 16px;
+      border-radius: 10px;
+      background: #f5f7fb;
+    }
+
+    .message.user {
+      background: #eaf0ff;
+      margin-left: 35px;
+    }
+
+    .message.error {
+      border: 1px solid #edb3b3;
+    }
+
+    .role {
+      font-weight: 700;
+      margin-bottom: 7px;
+    }
+
+    .content {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .metadata {
+      margin-top: 12px;
+      color: #586579;
+      font-size: 12px;
+    }
+
+    .step {
+      margin-top: 12px;
+      padding: 10px;
+      background: #e5eaff;
+      border-radius: 7px;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      font-size: 13px;
+    }
+
+    details {
+      margin-top: 12px;
+      font-size: 13px;
+    }
+
+    summary { cursor: pointer; }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+    }
+
+    form {
+      display: flex;
+      gap: 10px;
+      margin-top: 15px;
+    }
+
+    textarea {
+      flex: 1;
+      resize: vertical;
+      min-height: 78px;
+      max-height: 180px;
+      padding: 13px;
+      border: 1px solid #cdd5e5;
+      border-radius: 10px;
+      font: inherit;
+    }
+
+    textarea:focus {
+      outline: 2px solid #a9baff;
+    }
+
+    #status {
+      min-height: 27px;
+      margin-top: 8px;
+      font-size: 13px;
+      color: #475467;
+    }
+
+    #conversation {
+      font-size: 12px;
+      color: #667085;
+      overflow-wrap: anywhere;
+      margin-top: 8px;
+    }
+
+    @media (max-width: 600px) {
+      header { align-items: flex-start; }
+      h1 { font-size: 21px; }
+      .message.user { margin-left: 10px; }
+      #chat { padding: 12px; }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="app">
+    <header>
+      <div>
+        <h1>IT Support Helpdesk</h1>
+        <div class="subtitle">
+          Powered by Oracle IAT · Local qwen3:4b
+        </div>
+      </div>
+
+      <button
+        id="newConversation"
+        class="secondary"
+        type="button"
+      >
+        New conversation
+      </button>
+    </header>
+
+    <div class="notice">
+      Ask about Windows built-in VPN, desktop applications,
+      Microsoft Store apps or Microsoft work/school accounts.
+      Do not enter passwords or verification codes.
+      Escalation summaries are drafts; no tickets are submitted.
+    </div>
+
+    <section
+      id="chat"
+      aria-label="Conversation"
+      aria-live="polite"
+    >
+      <div class="empty" id="empty">
+        Describe your IT issue to begin.
+      </div>
+    </section>
+
+    <form id="chatForm">
+      <textarea
+        id="question"
+        aria-label="Your IT support question"
+        placeholder="Describe your issue..."
+        maxlength="8000"
+        required
+      ></textarea>
+
+      <button id="send" type="submit">
+        Send
+      </button>
+    </form>
+
+    <div class="hint">
+      Click Send or press Ctrl+Enter.
+      Local model responses may take several minutes.
+    </div>
+
+    <div id="status" role="status"></div>
+    <div id="conversation">No active conversation</div>
+  </main>
+
+  <script>
+    "use strict";
+
+    const chat = document.getElementById("chat");
+    const form = document.getElementById("chatForm");
+    const question = document.getElementById("question");
+    const send = document.getElementById("send");
+
+    const newConversation =
+      document.getElementById("newConversation");
+
+    const status = document.getElementById("status");
+
+    const conversationLabel =
+      document.getElementById("conversation");
+
+    let conversationId = null;
+    let busy = false;
+    let lastSummaryId = null;
+
+
+    function addDetails(
+      parent,
+      title,
+      value,
+      open = false
+    ) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      const content = document.createElement("pre");
+
+      summary.textContent = title;
+
+      content.textContent =
+        typeof value === "string"
+          ? value
+          : JSON.stringify(value, null, 2);
+
+      details.open = open;
+
+      details.append(summary, content);
+      parent.appendChild(details);
+    }
+
+
+    function formatEscalation(draft) {
+      const lines = [
+        "Escalation summary — DRAFT FOR REVIEW",
+        "Summary ID: " + draft.summary_id,
+        "Created: " + draft.created_at,
+        "",
+        "Issue (employee reported):",
+        draft.issue_employee_reported,
+        "",
+        "Details gathered (employee messages; unverified):"
+      ];
+
+      const details =
+        draft.details_employee_reported || [];
+
+      if (!details.length) {
+        lines.push(
+          "- No additional details recorded."
+        );
+      }
+
+      lines.push(
+        ...details.map((text) => "- " + text)
+      );
+
+      lines.push(
+        "",
+        "Guidance shared, including references as displayed:",
+        "Showing guidance does not mean it was attempted."
+      );
+
+      const guidance = draft.guidance_shared || [];
+
+      if (!guidance.length) {
+        lines.push("- No guidance recorded.");
+      }
+
+      for (const item of guidance) {
+        lines.push(
+          "",
+          "[" + (item.step_id || "Unnumbered guidance") + "]",
+          item.text
+        );
+      }
+
+      lines.push(
+        "",
+        "Troubleshooting outcomes (employee reported; unverified):"
+      );
+
+      const outcomes =
+        draft.reported_outcomes || [];
+
+      if (!outcomes.length) {
+        lines.push(
+          "- No step outcomes recorded; no attempts are inferred."
+        );
+      }
+
+      for (const item of outcomes) {
+        lines.push(
+          "- " + item.step_id + ": " + item.result
+        );
+
+        if (item.result === "SKIPPED") {
+          lines.push(
+            "  Skipped; not counted as attempted troubleshooting."
+          );
+        }
+
+        if (item.notes) {
+          lines.push(
+            "  Employee-reported notes: " + item.notes
+          );
+        }
+      }
+
+      for (
+        const stepId of
+        draft.steps_without_reported_outcome || []
+      ) {
+        lines.push(
+          "- " + stepId + ": no outcome reported."
+        );
+      }
+
+      lines.push(
+        "",
+        "Reason for escalation (agent-proposed; review before sharing):",
+        draft.reason_for_escalation_proposed,
+        "",
+        "Unresolved questions:"
+      );
+
+      lines.push(
+        ...(draft.unresolved_questions || []).map(
+          (text) => "- " + text
+        )
+      );
+
+      lines.push(
+        "",
+        "Root cause: " + draft.root_cause,
+        "Ticket created: " + String(draft.ticket_created),
+        "Review this draft before sharing it with authorized IT support."
+      );
+
+      return lines.join("\n");
+    }
+
+
+    function addMessage(role, text, data = null) {
+      document.getElementById("empty")?.remove();
+
+      const message = document.createElement("article");
+      message.className = "message";
+
+      if (role === "You") {
+        message.classList.add("user");
+      }
+
+      if (data?.status === "ERROR") {
+        message.classList.add("error");
+      }
+
+      const heading = document.createElement("div");
+      heading.className = "role";
+      heading.textContent = role;
+
+      const content = document.createElement("div");
+      content.className = "content";
+
+      // Display model output as text, never executable HTML.
+      content.textContent = text;
+
+      message.append(heading, content);
+
+      if (data) {
+        const metadata = document.createElement("div");
+        metadata.className = "metadata";
+
+        metadata.textContent =
+          `Status: ${data.status} · ` +
+          `Elapsed: ${data.elapsed_seconds} seconds`;
+
+        message.appendChild(metadata);
+
+        if (data.new_step_id) {
+          const step = document.createElement("div");
+          step.className = "step";
+
+          step.textContent =
+            `Step ID: ${data.new_step_id}\n` +
+            `To report an outcome, send: ` +
+            `${data.new_step_id}: SUCCESS, FAILURE or SKIPPED`;
+
+          message.appendChild(step);
+        }
+
+        if (data.tools?.length) {
+          addDetails(
+            message,
+            "Tools used",
+            data.tools
+          );
+        }
+
+        if (data.steps?.length) {
+          addDetails(
+            message,
+            "Tracked steps and current outcomes",
+            data.steps
+          );
+        }
+
+        if (data.recorded_outcomes?.length) {
+          addDetails(
+            message,
+            "Recorded outcomes",
+            data.recorded_outcomes
+          );
+        }
+
+        if (data.escalation_summary) {
+          const draft = data.escalation_summary;
+
+          addDetails(
+            message,
+            "Escalation summary — draft for review",
+            formatEscalation(draft),
+            draft.summary_id !== lastSummaryId
+          );
+
+          addDetails(
+            message,
+            "Escalation draft data (optional)",
+            draft
+          );
+
+          lastSummaryId = draft.summary_id;
+        }
+
+        if (data.error) {
+          addDetails(
+            message,
+            "Error details",
+            data.error
+          );
+        }
+      }
+
+      chat.appendChild(message);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+
+    function setBusy(value) {
+      busy = value;
+
+      send.disabled = value;
+      newConversation.disabled = value;
+      question.disabled = value;
+    }
+
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+
+      const text = question.value.trim();
+
+      if (!text || busy) {
+        return;
+      }
+
+      addMessage("You", text);
+
+      question.value = "";
+      setBusy(true);
+
+      const started = Date.now();
+
+      status.textContent = "Processing your request...";
+
+      const timer = setInterval(() => {
+        const seconds = Math.floor(
+          (Date.now() - started) / 1000
+        );
+
+        status.textContent =
+          `Processing your request... ${seconds}s elapsed`;
+      }, 1000);
+
+      try {
+        const body = {
+          message: text
+        };
+
+        if (conversationId) {
+          body.conversation_id = conversationId;
+        }
+
+        // Uses the same host and port that served this page.
+        const response = await fetch("/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(body)
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          const detail =
+            typeof data.detail === "string"
+              ? data.detail
+              : JSON.stringify(data.detail || data);
+
+          throw new Error(
+            `HTTP ${response.status}: ${detail}`
+          );
+        }
+
+        if (
+          !["COMPLETE", "ERROR"].includes(data.status) ||
+          !data.conversation_id
+        ) {
+          throw new Error(
+            "Unexpected response format from the service."
+          );
+        }
+
+        conversationId = data.conversation_id;
+
+        conversationLabel.textContent =
+          `Conversation: ${conversationId}`;
+
+        const answer = data.status === "ERROR"
+          ? (
+              "The agent could not complete this turn. " +
+              "See the error details and any completed " +
+              "tool records below."
+            )
+          : (
+              data.answer ||
+              "No answer text was returned."
+            );
+
+        // Records remain visible even if the agent turn failed.
+        addMessage("Assistant", answer, data);
+
+        status.textContent =
+          data.status === "COMPLETE"
+            ? "Response received."
+            : (
+                "The request returned an error. " +
+                "See details above."
+              );
+
+      } catch (error) {
+        addMessage(
+          "System",
+          "The browser could not complete the request.\n" +
+          error.message +
+          "\nNo automatic retry was sent. A tool operation " +
+          "may already have completed on the server."
+        );
+
+        status.textContent =
+          "Check that the backend is running. " +
+          "The request was not retried automatically.";
+
+      } finally {
+        clearInterval(timer);
+        setBusy(false);
+        question.focus();
+      }
+    });
+
+
+    question.addEventListener("keydown", (event) => {
+      if (event.ctrlKey && event.key === "Enter") {
+        event.preventDefault();
+
+        if (!busy) {
+          form.requestSubmit();
+        }
+      }
+    });
+
+
+    newConversation.addEventListener("click", () => {
+      if (busy) {
+        return;
+      }
+
+      conversationId = null;
+      lastSummaryId = null;
+
+      chat.replaceChildren();
+
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.id = "empty";
+      empty.textContent = "Describe your IT issue to begin.";
+
+      chat.appendChild(empty);
+
+      conversationLabel.textContent =
+        "No active conversation";
+
+      status.textContent = "New conversation ready.";
+
+      question.value = "";
+      question.focus();
+    });
+  </script>
+</body>
+</html>
